@@ -115,6 +115,29 @@ main{padding:14px}
 .formula{background:#0f172a;border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:12px;line-height:1.9;color:#cbd5e1;margin-bottom:10px}
 .formula b{color:var(--gold)}
 .formula code{direction:ltr;display:inline-block;background:rgba(212,175,55,.12);border-radius:6px;padding:1px 6px;color:#ffe9a8;font-family:inherit}
+/* شريط التنقل السفلي */
+nav.bottom{position:fixed;inset-inline:0;bottom:0;z-index:40;background:rgba(15,22,36,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:7px 4px calc(7px + env(safe-area-inset-bottom))}
+nav.bottom button{flex:1;background:none;border:0;color:var(--dim);font-family:inherit;font-size:10.5px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:3px 2px;cursor:pointer;border-radius:10px}
+nav.bottom button .ic{font-size:19px;line-height:1}
+nav.bottom button.on{color:var(--gold)}
+nav.bottom button.on .ic{transform:translateY(-1px)}
+body{padding-bottom:84px}
+/* skeletons */
+.sk{background:linear-gradient(90deg,var(--card) 25%,#1e2b42 37%,var(--card) 63%);background-size:400% 100%;animation:sh 1.2s ease-in-out infinite;border-radius:12px}
+@keyframes sh{0%{background-position:100% 0}100%{background-position:0 0}}
+.skrow{height:64px;margin-bottom:10px}
+.skcard{height:104px;margin-bottom:10px}
+.skline{height:13px;margin:8px 0;width:60%}
+/* شاشات أكبر */
+@media(min-width:760px){
+  main{max-width:860px;margin:0 auto;padding:18px 22px}
+  nav.bottom{max-width:860px;margin:0 auto;border-radius:18px 18px 0 0;border:1px solid var(--line);border-bottom:0}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .lrow{padding:12px 14px}
+}
+.filters{display:flex;gap:7px;margin-bottom:10px}
+.filters button{flex:1;background:var(--card);border:1px solid var(--line);color:var(--dim);border-radius:11px;padding:9px 4px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.filters button.on{background:rgba(212,175,55,.14);border-color:var(--gold);color:var(--txt)}
 </style>
 </head>
 <body>
@@ -129,10 +152,11 @@ main{padding:14px}
   <div style="font-size:10.5px;color:#93a3ba;margin-top:4px">البيانات الجديدة بتتحفظ على هذا الجهاز لحد ما يتفعّل التجميع.</div>
 </header>
 <main id="app"></main>
+<nav class="bottom" id="nav"></nav>
 <div class="toast" id="toast"></div>
 <script>
 /* ============ الإعدادات الثابتة (من شيت «الورديات والإعدادات») ============ */
-const BUILD = "2.1-2026-12-18";
+const BUILD = "3.0-2026-12-18";
 const CFG = {
   std: { Iraqi: 8.5, Egyptian: 10 },      // ساعات الدوام المعتاد لكل جنسية
   stdDef: 8.5,                            // أي جنسية تانية = 8.5
@@ -323,6 +347,12 @@ const Admin = {
   async del(code){
     if (Sync.on()) await Sync.call({ action:"user.del", token:(S.sess || {}).token || "", code:code });
     Users.del(code);
+  },
+  async setPin(code, pin){
+    if (!pin) return { ok:false, err:"اكتب الـPIN" };
+    if (Sync.on()) await Sync.call({ action:"user.pin", token:(S.sess || {}).token || "", code:code, pin:pin });
+    Users.set(code, { pin:pin });
+    return { ok:true };
   }
 };
 const roleName = r => r === "admin" ? "أدمن" : "أمين مخزن";
@@ -438,6 +468,9 @@ const Sync = {
   status(params){
     return this.call(Object.assign({ action:"status" }, params));
   },
+  backup(){   /* action:"backup" — سيرفر بيعمل نسخة من كل السجلات ويرجّع عددها */
+    return this.call({ action:"backup", token:(S.sess || {}).token || "" });
+  },
   pull(){
     const url = this.url();
     if (!this.on()) return Promise.resolve({ ok:false, off:true });
@@ -456,7 +489,7 @@ const Sync = {
 
 /* ============ الحالة ============ */
 const S = { view:"home", q:"", emp:null, date:ymd(new Date()), shift:"m", tin:"08:00", tout:"16:30", note:"", pOff:0,
-            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncing:false, sess:Sess.get(), loginErr:"", usrForm:false, editId:null };
+            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncing:false, sess:Sess.get(), loginErr:"", usrForm:false, editId:null, inqFilter:"all", pinFor:null, rv:null, bkMsg:"", loading:true };
 const SEP = "──────────";
 async function load(){
   const stored = await Store.list();
@@ -585,6 +618,7 @@ function calcHTML(){
   const e = S.emp; if (!e) return "";
   const h = hoursBetween(S.tin, S.tout), std = stdOf(e.t), ot = calcOT(S.date, e.t, h), fri = isFri(S.date);
   const dups = S.recs.filter(r => r.code === e.c && r.date === S.date && r.id !== S.editId);
+  const pp = curPeriod(), outside = !inPeriod(S.date, pp) && !S.editId;
   return `<div class="calc">
     <div class="lbl" style="text-align:center">الإضافي المحسوب</div>
     <div class="big ${ot > 0 ? "" : "zero"}">${num(ot)}<small>ساعة</small></div>
@@ -592,12 +626,17 @@ function calcHTML(){
     <div class="eq" style="direction:ltr">${S.tin || "--:--"} → ${S.tout || "--:--"} = ${num(h)} h${crosses(S.tin, S.tout) ? "  ·  +1 day" : ""}</div>
   </div>
   ${dups.length ? `<div class="warn"><b>⚠ مسجّل قبل كده</b><br>${esc(e.n)} عنده ${dups.length} تسجيل في ${dmy(S.date)}: ${dups.map(d => '<span class="ltr">' + d.in + "–" + d.out + "</span> (" + num(d.ot) + " س)").join(" · ")}<br>ممكن تكمّل عادي، بس راجع قبل الحفظ.</div>` : ""}
-  <button class="btn gold" data-act="save" ${ot > 0 ? "" : "disabled"}>${S.editId ? "حفظ التعديل" : "حفظ كمسودة"}${ot > 0 ? " — " + num(ot) + " ساعة إضافي" : " (مفيش إضافي)"}</button>
+  ${outside ? `<div class="warn"><b>⚠ التاريخ برّه الفترة النشطة</b><br>الفترة الحالية ${dmy(ymd(pp.s))} → ${dmy(ymd(pp.e))}. غيّر التاريخ أو رجّع للفترة الصح من التقرير.</div>` : ""}
+  <button class="btn gold" data-act="save" ${(ot > 0 && !outside) ? "" : "disabled"}>${S.editId ? "حفظ التعديل" : "حفظ كمسودة"}${ot > 0 ? " — " + num(ot) + " ساعة إضافي" : " (مفيش إضافي)"}</button>
   ${S.editId ? `<button class="btn ghost" data-act="canceledit">إلغاء التعديل</button>` : ""}`;
 }
 function reg(){
   const e = S.emp; if (!e) return search();
-  const chips = CFG.shifts.map(s => `<button class="chip ${S.shift === s.k ? "on" : ""}" data-act="shift" data-k="${s.k}">${s.n}<small>${s.i}–${s.o}</small></button>`).join("")
+  const mOut = (e.t === "Iraqi") ? "16:30" : "18:00";
+  const chips = CFG.shifts.map(s => {
+    const i = s.k === "m" ? "08:00" : s.i, o = s.k === "m" ? mOut : s.o;
+    return `<button class="chip ${S.shift === s.k ? "on" : ""}" data-act="shift" data-k="${s.k}">${s.n}<small>${i}–${o}</small></button>`;
+  }).join("")
     + `<button class="chip ${S.shift === "x" ? "on" : ""}" data-act="shift" data-k="x">مخصص<small>حدد بنفسك</small></button>`;
   return `<button class="back" data-act="go" data-v="${S.editId ? "records" : "search"}">→ رجوع</button>
   ${demoBanner()}
@@ -635,8 +674,10 @@ function inqEmp(){
   const p = curPeriod(), rs = empPeriod(code, p);
   const ot = Math.round(rs.reduce((s,r) => s + (r.ot || 0), 0) * 100) / 100;
   const h  = Math.round(rs.reduce((s,r) => s + (r.hours || 0), 0) * 100) / 100;
-  const rows = rs.map(r => `<div class="lrow">
-      <div class="g"><div class="t">${dayName(r.date)} ${dmy(r.date)}</div><div class="s"><span class="ltr">${r.in}–${r.out}</span> · ${shiftName(r.shift)}${r.note ? " · " + esc(r.note) : ""}</div></div>
+  const f = S.inqFilter || "all";
+  const rsF = rs.filter(r => f === "all" ? true : (stOf(r) === f));
+  const rows = rsF.map(r => `<div class="lrow">
+      <div class="g"><div class="t">${dayName(r.date)} ${dmy(r.date)} ${r.mig ? bdMig : (stOf(r) === "sent" ? bdSent : bdDraft)}</div><div class="s"><span class="ltr">${r.in}–${r.out}</span> · ${shiftName(r.shift)}${r.note ? " · " + esc(r.note) : ""}</div></div>
       <div class="v ${r.ot > 0 ? "" : "zero"}">${num(r.ot)}</div></div>`).join("");
   return `<button class="back" data-act="go" data-v="inq">→ رجوع للبحث</button>
   <div class="pnav"><button data-act="pgo" data-d="-1">‹</button>
@@ -652,7 +693,12 @@ function inqEmp(){
   <div class="field"><label>الراتب الأساسي (${S.cfg.cur})</label>
     <input id="sal" type="number" inputmode="numeric" step="1000" value="${S.salary}" placeholder="مثال: 750000"></div>
   <div id="salbox">${salaryHTML(ot, e.t)}</div>
-  ${rows || `<div class="empty">مفيش تسجيلات للموظف ده في الفترة</div>`}
+  <div class="filters">
+    <button data-act="ifilter" data-f="all" class="${f === "all" ? "on" : ""}">الكل (${rs.length})</button>
+    <button data-act="ifilter" data-f="draft" class="${f === "draft" ? "on" : ""}">مسودة (${rs.filter(r => stOf(r) !== "sent").length})</button>
+    <button data-act="ifilter" data-f="sent" class="${f === "sent" ? "on" : ""}">مُرحّل (${rs.filter(r => stOf(r) === "sent").length})</button>
+  </div>
+  ${rows || `<div class="empty">مفيش تسجيلات بالفلتر ده</div>`}
   <button class="btn wa" data-act="wainq">إرسال إلى الموظف بالساعات المستحقة</button>`;
 }
 
@@ -763,6 +809,29 @@ function transfers(){
   <div class="credit">UAC</div><div class="ver">نسخة <span class="ltr">${BUILD}</span></div>`;
 }
 
+/* ============ معاينة الاسترجاع ============ */
+function restoreView(){
+  const r = S.rv;
+  if (!r) return `<button class="back" data-act="go" data-v="settings">→ رجوع</button><div class="empty">مفيش بيانات استرجاع — اضغط «استرجاع من السيرفر»</div>`;
+  const dr = r.rows.filter(x => (x.status || "draft") !== "sent").length;
+  const sn = r.rows.length - dr;
+  const dates = r.rows.map(x => x.date).filter(Boolean).sort();
+  return `<button class="back" data-act="go" data-v="settings">→ رجوع</button>
+  <div class="hint">معاينة الاسترجاع — لسه ما اتنفّذش</div>
+  <div class="kpis">
+    <div class="kpi"><div class="v">${r.add}</div><div class="l">سجل جديد هيتضاف</div></div>
+    <div class="kpi"><div class="v">${r.dup}</div><div class="l">موجود عندك أصلاً</div></div>
+    <div class="kpi"><div class="v">${r.rows.length}</div><div class="l">إجمالي على السيرفر</div></div>
+  </div>
+  <div class="card"><div class="row1"><div class="nm">تفصيل اللي على السيرفر</div><div class="code">${r.rows.length}</div></div>
+    <div class="whs"><span class="wh">${bdSent} <b>${sn}</b> سجل</span><span class="wh">${bdDraft} <b>${dr}</b> سجل</span>
+    <span class="wh">من <b>${dates.length ? dmy(dates[0]) : "—"}</b> إلى <b>${dates.length ? dmy(dates[dates.length-1]) : "—"}</b></span></div>
+  </div>
+  <div class="info">الاسترجاع بيضيف الناقص بس (بالـid) — مابيحذفش ولا بيعدّل أي سجل عندك.</div>
+  <button class="btn gold" data-act="restoredo">تأكيد الاسترجاع</button>
+  <button class="btn ghost" data-act="go" data-v="settings">إلغاء</button>`;
+}
+
 /* ============ إدارة الأمناء (أدمن) ============ */
 function usersView(){
   if (!isAdmin()) return `<button class="back" data-act="home">→ رجوع</button><div class="empty">الشاشة دي للأدمن بس</div>`;
@@ -771,7 +840,15 @@ function usersView(){
       <div class="g"><div class="t">${esc(u.name)}${u.active === false ? ' <span class="tap" style="padding:2px 6px;font-size:10px">موقوف</span>' : ""}</div>
         <div class="s"><span class="ltr">${esc(u.code)}</span> · ${roleName(u.role)}</div></div>
       <button class="chip" style="flex:none;padding:9px 11px;font-size:12px" data-act="utoggle" data-c="${esc(u.code)}">${u.active === false ? "تشغيل" : "إيقاف"}</button>
+      <button class="chip" style="flex:none;padding:9px 11px;font-size:12px" data-act="upin" data-c="${esc(u.code)}">PIN</button>
       <button class="del" data-act="udel" data-c="${esc(u.code)}">✕</button></div>`).join("");
+
+  const pinForm = S.pinFor ? `<div class="card">
+      <div class="row1"><div class="nm">تغيير PIN — ${esc((Users.find(S.pinFor) || {}).name || S.pinFor)}</div><div class="code">${esc(S.pinFor)}</div></div>
+      <div class="field"><label>الرقم السري الجديد</label><input id="newPin" inputmode="numeric" placeholder="4 أرقام"></div>
+      <button class="btn gold" data-act="upinsave">حفظ الـPIN</button>
+      <button class="btn ghost" data-act="upincancel">إلغاء</button>
+    </div>` : "";
   const form = S.usrForm
     ? `<div class="card">
         <div class="field"><label>الاسم</label><input id="uName" type="text" placeholder="أمين مخزن الخط ٢"></div>
@@ -787,6 +864,7 @@ function usersView(){
   return `<button class="back" data-act="go" data-v="settings">→ رجوع</button>
   <div class="hint">إدارة الأمناء — الأدمن بس. الكود والرقم السري اللي بتديهم للأمين بيدخل بيهم مرة واحدة.</div>
   ${rows}
+  ${pinForm}
   ${form}
   <div class="info">${Sync.on() ? "الحسابات متحفوظة على السيرفر، ومفيش أرقام سرية في أي ملف عام." : "دلوقتي الحسابات محفوظة على الجهاز ده (وضع تجربة). لما Apps Script يتربط، التحقق من الكود والرقم السري هيبقى على السيرفر والأرقام مش هتكون في الملف العام."}</div>`;
 }
@@ -801,6 +879,12 @@ function settings(){
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="users">إدارة الأمناء</button>` : ""}
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="transfers">حالة الترحيل</button>` : ""}
   <div class="srow"><b>التجميع المركزي</b><span class="v2">${Sync.on() ? "مفعّل" : "متوقف"}</span></div>
+  <div class="srow"><b>آخر نسخة احتياطية</b><span class="v2">${S.cfg.lastBk ? dmy(ymd(new Date(S.cfg.lastBk))) + " · " + hhmm(S.cfg.lastBk) : "لسه مفيش"}</span></div>
+  ${Sync.on()
+    ? `<button class="btn ghost" data-act="cloudbk">نسخ احتياطي للسحابة الآن</button>
+       <button class="btn ghost" data-act="restorepreview">استرجاع من السيرفر (معاينة الأول)</button>`
+    : `<div class="info">النسخة الاحتياطية على الجهاز دلوقتي. لما رابط Apps Script يتحط، النسخ والاسترجاع هيشتغلوا على السحابة كمان.</div>`}
+  ${S.bkMsg ? `<div class="info">${esc(S.bkMsg)}</div>` : ""}
   ${Sync.on() ? `<button class="btn ghost" data-act="syncnow">مزامنة الآن (رفع)</button><button class="btn ghost" data-act="pullnow">استرجاع مسوداتي من السيرفر</button>` : ""}
   ${S.syncMsg ? `<div class="info">${esc(S.syncMsg)}</div>` : ""}
 
@@ -885,6 +969,20 @@ function toast(m){
 }
 
 /* ============ الرسم ============ */
+function skeleton(){
+  return `<div class="sec"><div class="sk skcard"></div><div class="sk skcard"></div>
+  <div class="sk skrow"></div><div class="sk skrow"></div><div class="sk skrow"></div>
+  <div class="sk skline"></div></div>`;
+}
+function navBar(){
+  const el = document.getElementById("nav"); if (!el) return;
+  if (!S.sess) { el.innerHTML = ""; el.style.display = "none"; return; }
+  el.style.display = "flex";
+  const cur = ({ reg:"search", emp:"report", inqemp:"inq", users:"settings", transfers:"settings" })[S.view] || S.view;
+  const items = [["home","🏠","الرئيسية"],["search","✍️","تسجيل"],["report","📊","التقرير"],["records","📋", isAdmin() ? "السجلات" : "سجلاتي"],["settings","⚙️","الإعدادات"]];
+  el.innerHTML = items.map(([v,ic,nm]) => `<button data-act="go" data-v="${v}" class="${cur === v ? "on" : ""}"><span class="ic">${ic}</span><span>${nm}</span></button>`).join("");
+}
+
 function render(){
   const today = new Date(), p = curPeriod();
   document.getElementById("stDate").textContent = DAYS[today.getDay()] + " " + dmy(ymd(today));
@@ -892,9 +990,10 @@ function render(){
   document.getElementById("stVer").textContent = BUILD;
   const mt = document.getElementById("modeTxt");
   if (mt) mt.textContent = S.sess ? S.sess.name : "غير مسجّل";
-  if (!S.sess) { document.getElementById("app").innerHTML = login(); window.scrollTo(0, 0); return; }
-  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, users:usersView, transfers };
-  document.getElementById("app").innerHTML = (map[S.view] || home)();
+  if (!S.sess) { document.getElementById("app").innerHTML = S.loading ? skeleton() : login(); navBar(); window.scrollTo(0, 0); return; }
+  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, users:usersView, transfers, restore:restoreView };
+  document.getElementById("app").innerHTML = S.loading ? skeleton() : ((map[S.view] || home)());
+  navBar();
   window.scrollTo(0, 0);
 }
 function focusQ(id){ setTimeout(() => { const i = document.getElementById(id || "q"); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch(e){} } }, 60); }
@@ -982,11 +1081,30 @@ async function unlockBatch(code, oneId){
   await load(); render(); toast("اتفتحت " + list.length + " سجل للتعديل");
 }
 
+/* استرجاع مؤكَّد: بيضيف الناقص بس بالـid */
+async function applyRestore(){
+  if (!S.rv) return;
+  const seen = {}; S.recs.forEach(x => seen[x.id] = 1);
+  let n = 0;
+  for (const row of S.rv.rows) {
+    if (seen[row.id]) continue;
+    const st = (row.status === "sent") ? "sent" : "draft";
+    await Store.add({ id:row.id, code:+row.code, name:row.name, job:row.job, nat:row.nat, date:row.date,
+      shift:row.shift || "x", in:row.in, out:row.out, hours:+row.hours, ot:+row.ot, note:row.note || "",
+      ts:+row.ts || Date.now(), status:st, sent:(st === "sent"), pushed:true,
+      tAt: st === "sent" ? (+row.tAt || +row.ts || Date.now()) : 0, tBy: st === "sent" ? (row.tBy || "السيرفر") : "" });
+    n++;
+  }
+  S.rv = null; await load(); S.view = "records";
+  render(); toast("اترجع " + n + " سجل ✓");
+}
+
 /* ============ الحفظ ============ */
 async function saveRec(){
   const e = S.emp; if (!e) return;
   const h = hoursBetween(S.tin, S.tout), ot = calcOT(S.date, e.t, h);
   if (!(ot > 0)) return;
+  if (!inPeriod(S.date, curPeriod()) && !S.editId) { toast("التاريخ برّه الفترة النشطة"); return; }
   const old = S.editId ? S.recs.find(r => r.id === S.editId) : null;
   const rec = { code:e.c, name:e.n, job:e.j, nat:e.t, date:S.date, shift:S.shift, in:S.tin, out:S.tout,
     hours:h, ot:ot, note:S.note.trim(), ts:(old && old.ts) || Date.now(), updAt:Date.now(),
@@ -1018,14 +1136,18 @@ document.addEventListener("click", async ev => {
     if (S.view === "inq") focusQ("iq");
   }
   else if (act === "pick") {
-    S.emp = byCode[+el.dataset.c]; S.shift = "m"; S.tin = "08:00"; S.tout = "16:30"; S.note = ""; S.view = "reg"; render();
+    S.emp = byCode[+el.dataset.c]; S.shift = "m"; S.editId = null;
+    /* الوردية الصباحية حسب الجنسية: العراقي 08:00–16:30، المصري/الأجنبي 08:00–18:00 */
+    S.tin = "08:00"; S.tout = (S.emp && S.emp.t === "Iraqi") ? "16:30" : "18:00";
+    S.note = ""; S.view = "reg"; render();
   }
   else if (act === "ipick") {
     S.inqCode = +el.dataset.c; S.salary = (S.cfg.sal || {})[S.inqCode] || ""; S.view = "inqemp"; render();
   }
   else if (act === "shift") {
     const k = el.dataset.k; S.shift = k;
-    if (k !== "x") { const s = CFG.shifts.find(x => x.k === k); S.tin = s.i; S.tout = s.o; }
+    if (k === "m") { S.tin = "08:00"; S.tout = (S.emp && S.emp.t === "Iraqi") ? "16:30" : "18:00"; }
+    else if (k !== "x") { const s = CFG.shifts.find(x => x.k === k); S.tin = s.i; S.tout = s.o; }
     render();
   }
   else if (act === "save") { await saveRec(); }
@@ -1054,6 +1176,33 @@ document.addEventListener("click", async ev => {
     S.date = r.date; S.shift = r.shift || "x"; S.tin = r.in; S.tout = r.out; S.note = r.note || "";
     S.view = "reg"; render();
   }
+  else if (act === "ifilter") { S.inqFilter = el.dataset.f; render(); }
+  else if (act === "upin") { S.pinFor = el.dataset.c; S.usrForm = false; render(); }
+  else if (act === "upincancel") { S.pinFor = null; render(); }
+  else if (act === "upinsave") {
+    const v = (document.getElementById("newPin") || {}).value || "";
+    if (!/^\d{3,8}$/.test(v.trim())) { toast("PIN من 3 لـ8 أرقام"); return; }
+    const r2 = await Admin.setPin(S.pinFor, v.trim());
+    if (!r2.ok) { toast(r2.err || "مقدرتش أحفظ"); return; }
+    S.pinFor = null; render(); toast("اتغيّر الـPIN ✓");
+  }
+  else if (act === "cloudbk") {
+    S.bkMsg = "بينسخ…"; render();
+    const r3 = await Sync.backup();
+    if (r3.ok) { S.cfg = Cfg.set({ lastBk: Date.now() }); S.bkMsg = "اتعمل نسخة احتياطية على السحابة (" + (r3.rows || 0) + " سجل)"; }
+    else S.bkMsg = "مقدرتش أعمل نسخة (" + (r3.err || (r3.off ? "التجميع متوقف" : "خطأ")) + ")";
+    render();
+  }
+  else if (act === "restorepreview") {
+    S.bkMsg = "بيقرا من السيرفر…"; render();
+    const r4 = await Sync.pull();
+    if (!r4.ok) { S.bkMsg = "مقدرتش أقرا من السيرفر (" + (r4.err || "خطأ") + ")"; render(); return; }
+    const seen = {}; S.recs.forEach(x => seen[x.id] = 1);
+    const rows = (r4.rows || []).filter(x => x && x.id);
+    S.rv = { rows: rows, add: rows.filter(x => !seen[x.id]).length, dup: rows.filter(x => seen[x.id]).length };
+    S.bkMsg = ""; S.view = "restore"; render();
+  }
+  else if (act === "restoredo") { await applyRestore(); }
   else if (act === "syncnow") { await pushAll(); }
   else if (act === "pullnow") { await pullSync(); }
   else if (act === "bkpjson") {
@@ -1165,14 +1314,16 @@ async function seedDemo(){
 
 /* ============ التشغيل ============ */
 (async function(){
+  S.loading = true; render();
   await load();
+  S.loading = false;
   const u = new URLSearchParams(location.search);
   if (u.get("demo")) { await seedDemo(); await load(); }
   if (u.get("d")) S.date = u.get("d");
   if (u.get("v")) S.view = u.get("v");
   if (u.get("q")) { S.q = u.get("q"); S.view = "search"; }
   if (u.get("iq")) { S.inqQ = u.get("iq"); S.view = "inq"; }
-  if (u.get("e")) { const e = byCode[+u.get("e")]; if (e) { S.emp = e; S.view = "reg"; } }
+  if (u.get("e")) { const e = byCode[+u.get("e")]; if (e) { S.emp = e; S.view = "reg"; S.shift = "m"; S.tin = "08:00"; S.tout = (e.t === "Iraqi") ? "16:30" : "18:00"; } }
   if (u.get("i")) { S.inqCode = +u.get("i"); S.salary = (Cfg.get().sal || {})[S.inqCode] || ""; S.view = "inqemp"; }
   render();
   if (S.view === "search") focusQ("q");
