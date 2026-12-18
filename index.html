@@ -132,7 +132,7 @@ main{padding:14px}
 <div class="toast" id="toast"></div>
 <script>
 /* ============ الإعدادات الثابتة (من شيت «الورديات والإعدادات») ============ */
-const BUILD = "2.0-2026-12-18";
+const BUILD = "2.1-2026-12-18";
 const CFG = {
   std: { Iraqi: 8.5, Egyptian: 10 },      // ساعات الدوام المعتاد لكل جنسية
   stdDef: 8.5,                            // أي جنسية تانية = 8.5
@@ -489,8 +489,9 @@ function totals(rs){
 function empTotals(rs){
   const m = new Map();
   rs.forEach(r => {
-    if (!m.has(r.code)) m.set(r.code, { code:r.code, name:r.name, job:r.job, days:new Set(), h:0, ot:0, n:0, mig:false });
+    if (!m.has(r.code)) m.set(r.code, { code:r.code, name:r.name, job:r.job, days:new Set(), h:0, ot:0, n:0, mig:false, sN:0, dN:0 });
     const o = m.get(r.code); o.days.add(r.date); o.h += r.hours || 0; o.ot += r.ot || 0; o.n++; if (r.mig) o.mig = true;
+    if (stOf(r) === "sent") o.sN = (o.sN || 0) + 1; else o.dN = (o.dN || 0) + 1;
   });
   return [...m.values()].map(o => ({ ...o, h:Math.round(o.h*100)/100, ot:Math.round(o.ot*100)/100, days:o.days.size }))
     .sort((a,b) => b.ot - a.ot || b.days - a.days);
@@ -519,8 +520,9 @@ function login(){
 /* ============ الرئيسية ============ */
 function home(){
   const allRs = periodRecs();
-  const rs = isAdmin() ? allRs.filter(r => stOf(r) === "sent" || r.mig) : allRs;
+  const rs = allRs;
   const t = totals(rs), p = curPeriod(), today = ymd(new Date());
+  const sentT = totals(rs.filter(r => stOf(r) === "sent" || r.mig)), draftT = totals(draftsOf(rs));
   const todayN = S.recs.filter(r => r.date === today).length;
   const dr = draftsOf(rs), sentRs = rs.filter(r => !r.mig && stOf(r) === "sent");
   const lastT = sentRs.length ? Math.max.apply(null, sentRs.map(tAtOf)) : 0;
@@ -544,7 +546,9 @@ function home(){
   ${tile("report","📊", isAdmin() ? "تقرير الفترة" : "تقريري", pLabel(p), num(t.ot))}
   ${tile("records","📋", isAdmin() ? "كل السجلات" : "سجلاتي", isAdmin() ? "كل تسجيلات الفترة — حذف وتصدير" : "مسودة أو مُرحّل — تعديل وحذف", t.n)}
   ${isAdmin() ? tile("transfers","📤","الترحيلات","حالة ترحيل الأمناء في الفترة الحالية", pendingKp.length ? pendingKp.length + " لم يُرحّل" : "الكل رحّل") : ""}
-  ${isAdmin() && draftsOf(allRs).length ? `<div class="info">${draftsOf(allRs).length} مسودة عند الأمناء لسه ما اترحّلوش — الأرقام فوق للمُرحّل بس.</div>` : ""}
+  ${isAdmin() ? `<div class="card"><div class="row1"><div class="nm">حالة السجلات</div><div class="code">${num(t.ot)}</div></div>
+    <div class="whs"><span class="wh">${bdSent} <b>${sentT.n}</b> سجل · <b>${num(sentT.ot)}</b> ساعة</span><span class="wh">${bdDraft} <b>${draftT.n}</b> سجل · <b>${num(draftT.ot)}</b> ساعة</span></div>
+  </div>` : ""}
   ${tile("settings","⚙️","الإعدادات","معادلة الراتب والنسخة الاحتياطية", "")}
   <div class="info">${isAdmin() ? "حسابك أدمن: بتسجّل لأي موظف وبتشوف كل السجلات والتقرير الكامل وحالة ترحيل كل أمين." : "سجلاتك مسودة على الجهاز ده — مفيش حاجة بتوصل للمدير غير لما تضغط «ترحيل»."}</div>
   <div class="credit">UAC</div><div class="ver">نسخة <span class="ltr">${BUILD}</span></div>
@@ -649,18 +653,17 @@ function inqEmp(){
     <input id="sal" type="number" inputmode="numeric" step="1000" value="${S.salary}" placeholder="مثال: 750000"></div>
   <div id="salbox">${salaryHTML(ot, e.t)}</div>
   ${rows || `<div class="empty">مفيش تسجيلات للموظف ده في الفترة</div>`}
-  <button class="btn wa" data-act="wainq">نسخ رسالة الموظف (بالساعات والمستحق)</button>`;
+  <button class="btn wa" data-act="wainq">إرسال إلى الموظف بالساعات المستحقة</button>`;
 }
 
 /* ============ التقرير ============ */
 function report(){
-  const all = periodRecs();
-  /* تقرير المدير بيعرض المُرحّل بس — المسودات بتفضل عند الأمين لحد الترحيل */
-  const rs = isAdmin() ? all.filter(r => stOf(r) === "sent" || r.mig) : all;
+  /* كل السجلات بتظهر للمدير لحظيًا — والتفصيل بيبان في سطرين: مُرحّل / مسودة */
+  const rs = periodRecs();
   const t = totals(rs), p = curPeriod(), arr = empTotals(rs);
-  const pendN = isAdmin() ? all.filter(r => !r.mig && stOf(r) === "draft").length : 0;
+  const sentT = totals(rs.filter(r => stOf(r) === "sent" || r.mig)), draftT = totals(draftsOf(rs));
   const rows = arr.map(o => `<div class="lrow" data-act="emp" data-c="${o.code}">
-      <div class="g"><div class="t">${esc(o.name)}${o.mig ? ' <span class="tap" style="padding:2px 5px;font-size:9.5px">مُرحّل</span>' : ""}</div><div class="s"><span class="ltr">${o.code}</span> · ${o.days} يوم · ${num(o.h)} ساعة</div></div>
+      <div class="g"><div class="t">${esc(o.name)} ${o.mig ? bdMig : (o.dN ? (o.sN ? bdDraft + " " + bdSent : bdDraft) : bdSent)}</div><div class="s"><span class="ltr">${o.code}</span> · ${o.days} يوم · ${num(o.h)} ساعة</div></div>
       <div class="v ${o.ot > 0 ? "" : "zero"}">${num(o.ot)}</div></div>`).join("");
   return `<button class="back" data-act="home">→ رجوع</button>
   <div class="pnav"><button data-act="pgo" data-d="-1">‹</button>
@@ -671,7 +674,9 @@ function report(){
     <div class="kpi"><div class="v">${t.n}</div><div class="l">سجل</div></div>
     <div class="kpi"><div class="v">${t.emps.size}</div><div class="l">موظف بإضافي</div></div>
   </div>
-  ${pendN ? `<div class="info">فيه <b>${pendN}</b> مسودة عند الأمناء لسه ما اترحّلوش — مش محسوبين في التقرير ده.</div>` : ""}
+  <div class="card"><div class="row1"><div class="nm">تفصيل الحالة</div><div class="code">${num(t.ot)} ساعة</div></div>
+    <div class="whs"><span class="wh">${bdSent} <b>${sentT.n}</b> سجل · <b>${num(sentT.ot)}</b> ساعة</span><span class="wh">${bdDraft} <b>${draftT.n}</b> سجل · <b>${num(draftT.ot)}</b> ساعة</span></div>
+  </div>
   <button class="btn wa" data-act="wa">نسخ رسالة واتساب</button>
   <button class="btn ghost" data-act="csv">تنزيل CSV (يفتح في إكسل)</button>
   <details class="wabox"><summary>عرض نص الرسالة</summary><textarea class="rftext" readonly>${esc(waReport())}</textarea></details>
@@ -688,14 +693,14 @@ function empView(){
   const ot = Math.round(rs.reduce((s,r) => s + (r.ot || 0), 0) * 100) / 100;
   const h  = Math.round(rs.reduce((s,r) => s + (r.hours || 0), 0) * 100) / 100;
   const rows = rs.map(r => `<div class="lrow">
-      <div class="g"><div class="t">${dayName(r.date)} ${dmy(r.date)}${r.mig ? ' <span class="tap" style="padding:2px 5px;font-size:9.5px">مُرحّل</span>' : ""}</div><div class="s"><span class="ltr">${r.in}–${r.out}</span> · ${shiftName(r.shift)}</div></div>
+      <div class="g"><div class="t">${dayName(r.date)} ${dmy(r.date)} ${r.mig ? bdMig : (stOf(r) === "sent" ? bdSent : bdDraft)}</div><div class="s"><span class="ltr">${r.in}–${r.out}</span> · ${shiftName(r.shift)}</div></div>
       <div class="v ${r.ot > 0 ? "" : "zero"}">${num(r.ot)}</div></div>`).join("");
   return `<button class="back" data-act="go" data-v="report">→ رجوع للتقرير</button>
   <div class="card gold"><div class="row1"><div class="nm">${esc(e.n)}</div><div class="code">${e.c}</div></div>
     <div class="whs"><span class="wh">${esc(e.j || "—")}</span><span class="wh">${natName(e.t)}</span><span class="wh">${rs.length} سجل · <b>${num(h)}</b> ساعة</span></div></div>
   <div class="calc"><div class="lbl" style="text-align:center">إجمالي الإضافي في الفترة</div><div class="big ${ot > 0 ? "" : "zero"}">${num(ot)}<small>ساعة</small></div></div>
   ${rows || `<div class="empty">مفيش تسجيلات للموظف ده في الفترة</div>`}
-  <button class="btn wa" data-act="waemp">نسخ رسالة واتساب للموظف</button>`;
+  <button class="btn wa" data-act="waemp">إرسال إلى الموظف بالساعات المستحقة</button>`;
 }
 function recordsView(){
   const p = curPeriod();
@@ -834,8 +839,10 @@ function waEmp(code){
   const ot = Math.round(rs.reduce((s,r) => s + (r.ot || 0), 0) * 100) / 100;
   let s = "*الإضافي* — " + (e.n || (rs[0] || {}).name || "") + "\n";
   s += "الكود: " + code + "\n" + (e.j ? "الوظيفة: " + e.j + "\n" : "") + "الفترة: " + dmy(ymd(p.s)) + " – " + dmy(ymd(p.e)) + "\n" + SEP + "\n";
-  rs.forEach(r => { s += dmy(r.date) + " " + dayName(r.date) + " — من " + r.in + " إلى " + r.out + " — " + num(r.ot) + " س\n"; });
-  return s + SEP + "\nالإجمالي: " + num(ot) + " ساعة في " + rs.length + " سجل\nUAC";
+  /* كل يوم بلوك لوحده: سطر التاريخ واليوم، سطر الساعات، وبعده سطر فاضي */
+  const blocks = rs.map(r => dmy(r.date) + " — " + dayName(r.date) + "\n" + "من " + r.in + " إلى " + r.out + " — " + num(r.ot) + " ساعة");
+  s += blocks.length ? blocks.join("\n\n") + "\n\n" : "";
+  return s + "إجمالي الإضافي: " + num(ot) + " ساعة";
 }
 function waInq(){
   const code = S.inqCode, e = byCode[code] || {}, p = curPeriod(), rs = empPeriod(code, p);
