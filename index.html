@@ -49,6 +49,11 @@ main{padding:14px}
 .whs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .wh{font-size:11px;color:var(--dim);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:8px;padding:3px 7px}
 .wh b{color:var(--txt)}
+.bd{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;border-radius:999px;padding:3px 8px;border:1px solid;white-space:nowrap}
+.bd.d{background:rgba(255,159,10,.14);border-color:rgba(255,159,10,.6);color:#ffcf80}
+.bd.s{background:rgba(62,207,142,.14);border-color:rgba(62,207,142,.6);color:#8ef0c2}
+.bd.n{background:rgba(255,90,95,.14);border-color:rgba(255,90,95,.6);color:#ffb3b5}
+.lock{background:var(--card2);border:1px solid var(--line);border-radius:10px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--dim);flex:none}
 .badge{display:inline-block;font-size:10.5px;font-weight:700;color:#0b1220;background:#d4af37;border-radius:999px;padding:2px 8px}
 .dim{color:var(--dim)}
 .ltr{direction:ltr;unicode-bidi:isolate;display:inline-block}
@@ -127,7 +132,7 @@ main{padding:14px}
 <div class="toast" id="toast"></div>
 <script>
 /* ============ الإعدادات الثابتة (من شيت «الورديات والإعدادات») ============ */
-const BUILD = "1.8-2026-12-18";
+const BUILD = "2.0-2026-12-18";
 const CFG = {
   std: { Iraqi: 8.5, Egyptian: 10 },      // ساعات الدوام المعتاد لكل جنسية
   stdDef: 8.5,                            // أي جنسية تانية = 8.5
@@ -395,7 +400,14 @@ const Store = (function(){
   };
 })();
 
-/* ============ نقطة الاستقبال (Apps Script web app) ============ */
+/* ============ نقطة الاستقبال (Apps Script web app) ============
+   كل دالة هنا بتقابل action في apps-script.gs — مكان الربط بالشيت:
+   • Sync.push(rec)    → POST  type:"ot"      يحفظ السجل على السيرفر بحالته (draft أو sent) + عمود «الحالة»
+   • Sync.pull()       → GET   action:"pull"  يرجّع سجلات الأمين (مسودات + مُرحّل) للاسترجاع على أي جهاز
+   • Sync.call({action:"login" ...})          التحقق من الكود والـPIN على السيرفر
+   • Sync.status({ids, status, tAt})          ترحيل دفعة (sent) أو فتحها (draft) — action:"status"
+   التخزين المحلي هو الطبقة الأولى: كل حفظ بيتكتب على الجهاز فورًا، والمزامنة بتحصل لما يكون فيه اتصال.
+   ============================================================ */
 const Sync = {
   url(){ return String(Cfg.get().syncUrl || "").trim(); },
   on(){ return /^https:\/\/script\.google\.com\//.test(this.url()); },
@@ -423,6 +435,9 @@ const Sync = {
       document.body.appendChild(sc);
     });
   },
+  status(params){
+    return this.call(Object.assign({ action:"status" }, params));
+  },
   pull(){
     const url = this.url();
     if (!this.on()) return Promise.resolve({ ok:false, off:true });
@@ -441,7 +456,7 @@ const Sync = {
 
 /* ============ الحالة ============ */
 const S = { view:"home", q:"", emp:null, date:ymd(new Date()), shift:"m", tin:"08:00", tout:"16:30", note:"", pOff:0,
-            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncing:false, sess:Sess.get(), loginErr:"", usrForm:false };
+            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncing:false, sess:Sess.get(), loginErr:"", usrForm:false, editId:null };
 const SEP = "──────────";
 async function load(){
   const stored = await Store.list();
@@ -451,6 +466,16 @@ async function load(){
   S.cfg = Cfg.get();
 }
 const hasDemo = () => S.recs.some(r => r.demo);
+/* حالة السجل: مسودة على جهاز الأمين، أو مُرحّل للمدير */
+const stOf   = r => (r.status ? r.status : ((r.sent || r.mig) ? "sent" : "draft"));
+const tAtOf  = r => r.tAt || (stOf(r) === "sent" ? (r.ts || 0) : 0);
+const tByOf  = r => r.tBy || (r.mig ? "مُرحّل من ملف الإكسل" : (r.byName || "—"));
+const isLocked = r => !r.mig && stOf(r) === "sent";
+const draftsOf = list => list.filter(r => !r.mig && !r.demo && stOf(r) === "draft");
+const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const bdDraft = '<span class="bd d">مسودة</span>';
+const bdSent  = '<span class="bd s">مُرحّل</span>';
+const bdMig   = '<span class="bd s">مُرحّل من الإكسل</span>';
 
 function curPeriod(){ return shiftPeriod(periodOf(new Date()), S.pOff); }
 const mine = r => isAdmin() || !S.sess || r.by === S.sess.code;
@@ -493,8 +518,14 @@ function login(){
 
 /* ============ الرئيسية ============ */
 function home(){
-  const rs = periodRecs(), t = totals(rs), p = curPeriod(), today = ymd(new Date());
+  const allRs = periodRecs();
+  const rs = isAdmin() ? allRs.filter(r => stOf(r) === "sent" || r.mig) : allRs;
+  const t = totals(rs), p = curPeriod(), today = ymd(new Date());
   const todayN = S.recs.filter(r => r.date === today).length;
+  const dr = draftsOf(rs), sentRs = rs.filter(r => !r.mig && stOf(r) === "sent");
+  const lastT = sentRs.length ? Math.max.apply(null, sentRs.map(tAtOf)) : 0;
+  const kp = Users.list().filter(u => u.role !== "admin");
+  const pendingKp = kp.filter(u => S.recs.some(r => String(r.by) === String(u.code) && !r.mig && inPeriod(r.date, p) && stOf(r) === "draft"));
   return `<div class="sec">
   ${demoBanner()}
   <div class="kpis">
@@ -502,12 +533,20 @@ function home(){
     <div class="kpi"><div class="v">${t.n}</div><div class="l">سجل في الفترة</div></div>
     <div class="kpi"><div class="v">${t.emps.size}</div><div class="l">موظف بإضافي</div></div>
   </div>
+  ${isAdmin() ? "" : `<div class="card gold">
+    <div class="row1"><div class="nm">ترحيل إلى المدير</div><div class="code">${dr.length} مسودة</div></div>
+    <div class="desc">تسجيلاتك بتتحفظ على جهازك كمسودة — بتوصل لخالد بس لما تضغط «ترحيل». بعد الترحيل مفيش تعديل ولا حذف إلا لو رجّعها.</div>
+    <div class="whs"><span class="wh">آخر ترحيل: <b>${lastT ? dmy(ymd(new Date(lastT))) + " · " + hhmm(lastT) : "لسه مفيش"}</b></span><span class="wh">مُرحّل في الفترة: <b>${sentRs.length}</b></span></div>
+    <button class="btn gold" data-act="transfer" ${dr.length ? "" : "disabled"}>${dr.length ? "ترحيل " + dr.length + " سجل إلى المدير" : "مفيش مسودات للترحيل"}</button>
+  </div>`}
   ${tile("search","✍️","تسجيل إضافي","دوّر بكود الموظف أو جزء من الاسم", todayN ? todayN + " اليوم" : "")}
   ${tile("inq","🔍","استعلام وراتب","أيام الإضافي لإضافي موظف + المستحق","","gr")}
   ${tile("report","📊", isAdmin() ? "تقرير الفترة" : "تقريري", pLabel(p), num(t.ot))}
-  ${tile("records","📋", isAdmin() ? "كل السجلات" : "سجلاتي", isAdmin() ? "كل تسجيلات الفترة — حذف وتصدير" : "كل تسجيلاتي في الفترة — حذف وتصدير", t.n)}
+  ${tile("records","📋", isAdmin() ? "كل السجلات" : "سجلاتي", isAdmin() ? "كل تسجيلات الفترة — حذف وتصدير" : "مسودة أو مُرحّل — تعديل وحذف", t.n)}
+  ${isAdmin() ? tile("transfers","📤","الترحيلات","حالة ترحيل الأمناء في الفترة الحالية", pendingKp.length ? pendingKp.length + " لم يُرحّل" : "الكل رحّل") : ""}
+  ${isAdmin() && draftsOf(allRs).length ? `<div class="info">${draftsOf(allRs).length} مسودة عند الأمناء لسه ما اترحّلوش — الأرقام فوق للمُرحّل بس.</div>` : ""}
   ${tile("settings","⚙️","الإعدادات","معادلة الراتب والنسخة الاحتياطية", "")}
-  <div class="info">${isAdmin() ? "حسابك أدمن: بتسجّل لأي موظف وبتشوف كل السجلات والتقرير الكامل." : "سجلاتك محفوظة على الجهاز ده، وبتتزامن تلقائي لما يكون فيه إنترنت."}</div>
+  <div class="info">${isAdmin() ? "حسابك أدمن: بتسجّل لأي موظف وبتشوف كل السجلات والتقرير الكامل وحالة ترحيل كل أمين." : "سجلاتك مسودة على الجهاز ده — مفيش حاجة بتوصل للمدير غير لما تضغط «ترحيل»."}</div>
   <div class="credit">UAC</div><div class="ver">نسخة <span class="ltr">${BUILD}</span></div>
   </div>`;
 }
@@ -541,7 +580,7 @@ const inq    = () => searchScreen("inq");
 function calcHTML(){
   const e = S.emp; if (!e) return "";
   const h = hoursBetween(S.tin, S.tout), std = stdOf(e.t), ot = calcOT(S.date, e.t, h), fri = isFri(S.date);
-  const dups = S.recs.filter(r => r.code === e.c && r.date === S.date);
+  const dups = S.recs.filter(r => r.code === e.c && r.date === S.date && r.id !== S.editId);
   return `<div class="calc">
     <div class="lbl" style="text-align:center">الإضافي المحسوب</div>
     <div class="big ${ot > 0 ? "" : "zero"}">${num(ot)}<small>ساعة</small></div>
@@ -549,16 +588,17 @@ function calcHTML(){
     <div class="eq" style="direction:ltr">${S.tin || "--:--"} → ${S.tout || "--:--"} = ${num(h)} h${crosses(S.tin, S.tout) ? "  ·  +1 day" : ""}</div>
   </div>
   ${dups.length ? `<div class="warn"><b>⚠ مسجّل قبل كده</b><br>${esc(e.n)} عنده ${dups.length} تسجيل في ${dmy(S.date)}: ${dups.map(d => '<span class="ltr">' + d.in + "–" + d.out + "</span> (" + num(d.ot) + " س)").join(" · ")}<br>ممكن تكمّل عادي، بس راجع قبل الحفظ.</div>` : ""}
-  <button class="btn gold" data-act="save" ${ot > 0 ? "" : "disabled"}>حفظ${ot > 0 ? " — " + num(ot) + " ساعة إضافي" : " (مفيش إضافي)"}</button>`;
+  <button class="btn gold" data-act="save" ${ot > 0 ? "" : "disabled"}>${S.editId ? "حفظ التعديل" : "حفظ كمسودة"}${ot > 0 ? " — " + num(ot) + " ساعة إضافي" : " (مفيش إضافي)"}</button>
+  ${S.editId ? `<button class="btn ghost" data-act="canceledit">إلغاء التعديل</button>` : ""}`;
 }
 function reg(){
   const e = S.emp; if (!e) return search();
   const chips = CFG.shifts.map(s => `<button class="chip ${S.shift === s.k ? "on" : ""}" data-act="shift" data-k="${s.k}">${s.n}<small>${s.i}–${s.o}</small></button>`).join("")
     + `<button class="chip ${S.shift === "x" ? "on" : ""}" data-act="shift" data-k="x">مخصص<small>حدد بنفسك</small></button>`;
-  return `<button class="back" data-act="go" data-v="search">→ رجوع للبحث</button>
+  return `<button class="back" data-act="go" data-v="${S.editId ? "records" : "search"}">→ رجوع</button>
   ${demoBanner()}
   <div class="card gold">
-    <div class="row1"><div class="nm">${esc(e.n)}</div><div class="code">${e.c}</div></div>
+    <div class="row1"><div class="nm">${esc(e.n)}${S.editId ? ' <span class="bd d">تعديل مسودة</span>' : ""}</div><div class="code">${e.c}</div></div>
     <div class="whs"><span class="wh">${esc(e.j)}</span><span class="wh">${natName(e.t)} · دوام <b>${stdOf(e.t)}</b> ساعة</span></div>
   </div>
   <div class="field"><label>تاريخ الإضافي</label><input id="dt" type="date" value="${S.date}"></div>
@@ -614,7 +654,11 @@ function inqEmp(){
 
 /* ============ التقرير ============ */
 function report(){
-  const rs = periodRecs(), t = totals(rs), p = curPeriod(), arr = empTotals(rs);
+  const all = periodRecs();
+  /* تقرير المدير بيعرض المُرحّل بس — المسودات بتفضل عند الأمين لحد الترحيل */
+  const rs = isAdmin() ? all.filter(r => stOf(r) === "sent" || r.mig) : all;
+  const t = totals(rs), p = curPeriod(), arr = empTotals(rs);
+  const pendN = isAdmin() ? all.filter(r => !r.mig && stOf(r) === "draft").length : 0;
   const rows = arr.map(o => `<div class="lrow" data-act="emp" data-c="${o.code}">
       <div class="g"><div class="t">${esc(o.name)}${o.mig ? ' <span class="tap" style="padding:2px 5px;font-size:9.5px">مُرحّل</span>' : ""}</div><div class="s"><span class="ltr">${o.code}</span> · ${o.days} يوم · ${num(o.h)} ساعة</div></div>
       <div class="v ${o.ot > 0 ? "" : "zero"}">${num(o.ot)}</div></div>`).join("");
@@ -627,6 +671,7 @@ function report(){
     <div class="kpi"><div class="v">${t.n}</div><div class="l">سجل</div></div>
     <div class="kpi"><div class="v">${t.emps.size}</div><div class="l">موظف بإضافي</div></div>
   </div>
+  ${pendN ? `<div class="info">فيه <b>${pendN}</b> مسودة عند الأمناء لسه ما اترحّلوش — مش محسوبين في التقرير ده.</div>` : ""}
   <button class="btn wa" data-act="wa">نسخ رسالة واتساب</button>
   <button class="btn ghost" data-act="csv">تنزيل CSV (يفتح في إكسل)</button>
   <details class="wabox"><summary>عرض نص الرسالة</summary><textarea class="rftext" readonly>${esc(waReport())}</textarea></details>
@@ -654,23 +699,63 @@ function empView(){
 }
 function recordsView(){
   const p = curPeriod();
-  const rs = S.recs.filter(r => inPeriod(r.date, p)).sort((a,b) => a.date === b.date ? (b.ts || 0) - (a.ts || 0) : (a.date < b.date ? 1 : -1));
+  const rs = S.recs.filter(r => inPeriod(r.date, p) && mine(r)).sort((a,b) => a.date === b.date ? (b.ts || 0) - (a.ts || 0) : (a.date < b.date ? 1 : -1));
   if (!rs.length) return `<button class="back" data-act="home">→ رجوع</button><div class="empty">مفيش تسجيلات في الفترة دي</div>`;
   const byDay = new Map();
   rs.forEach(r => { if (!byDay.has(r.date)) byDay.set(r.date, []); byDay.get(r.date).push(r); });
-  let out = `<button class="back" data-act="home">→ رجوع</button><div class="hint">${pLabel(p)} — ${rs.length} سجل</div>`;
+  const myDrafts = draftsOf(rs).length, mySent = rs.filter(r => !r.mig && stOf(r) === "sent").length;
+  let out = `<button class="back" data-act="home">→ رجوع</button>
+  <div class="hint">${pLabel(p)} — ${rs.length} سجل · ${bdDraft} ${myDrafts} · ${bdSent} ${mySent}</div>
+  ${!isAdmin() && myDrafts ? `<button class="btn gold" data-act="transfer">ترحيل ${myDrafts} مسودة إلى المدير</button>` : ""}`;
   byDay.forEach((list, date) => {
     const dayOT = Math.round(list.reduce((s,r) => s + (r.ot || 0), 0) * 100) / 100;
     out += `<div class="daygrp"><span>${dayName(date)} ${dmy(date)}</span><span>${num(dayOT)} ساعة</span></div>`;
     list.forEach(r => {
-      out += `<div class="lrow">
-        <div class="g"><div class="t">${esc(r.name)}${r.demo ? ' <span class="tap" style="padding:2px 6px;font-size:10px">تجريبي</span>' : ""}</div>
-          <div class="s"><span class="ltr">${r.code}</span> · <span class="ltr">${r.in}–${r.out}</span>${isAdmin() ? " · سجّله " + esc(r.byName || "—") : ""}</div></div>
+      const st = stOf(r), lk = isLocked(r);
+      const stTag = r.mig ? bdMig : (st === "sent" ? bdSent : bdDraft);
+      const right = r.mig ? `<span class="lock">🔒</span>`
+        : (lk ? `<button class="lock" data-act="${isAdmin() ? "unlock1" : "noop"}" data-id="${r.id}">🔒</button>`
+              : `<button class="del" data-act="del" data-id="${r.id}">✕</button>`);
+      out += `<div class="lrow" ${(!r.mig && !lk) ? `data-act="edit" data-id="${r.id}"` : ""}>
+        <div class="g"><div class="t">${esc(r.name)} ${stTag}${r.demo ? ' <span class="tap" style="padding:2px 6px;font-size:10px">تجريبي</span>' : ""}</div>
+          <div class="s"><span class="ltr">${r.code}</span> · <span class="ltr">${r.in}–${r.out}</span>${isAdmin() ? " · سجّله " + esc(r.byName || "—") : ""}${lk && r.tAt ? " · رُحّل " + dmy(ymd(new Date(r.tAt))) : ""}</div></div>
         <div class="v ${r.ot > 0 ? "" : "zero"}">${num(r.ot)}</div>
-        ${r.mig ? `<span class="tap" style="padding:3px 6px;font-size:9.5px">مُرحّل</span>` : `<button class="del" data-act="del" data-id="${r.id}">✕</button>`}</div>`;
+        ${right}</div>`;
     });
   });
   return out;
+}
+
+/* ============ حالة الترحيل (أدمن) ============ */
+function transfers(){
+  if (!isAdmin()) return `<button class="back" data-act="home">→ رجوع</button><div class="empty">الشاشة دي للأدمن بس</div>`;
+  const p = curPeriod();
+  const users = Users.list().filter(u => u.role !== "admin").map(u => ({ code:String(u.code), name:u.name }));
+  const seen = {};
+  users.forEach(u => seen[u.code] = 1);
+  S.recs.forEach(r => { const c = String(r.by || ""); if (c && !r.mig && !seen[c]) { seen[c] = 1; users.push({ code:c, name:r.byName || ("أمين " + c) }); } });
+  let notSent = 0;
+  const rows = users.map(u => {
+    const rs = S.recs.filter(r => String(r.by) === u.code && !r.mig && inPeriod(r.date, p));
+    const sent = rs.filter(r => stOf(r) === "sent"), dr = rs.filter(r => stOf(r) === "draft");
+    if (rs.length && !sent.length) notSent++;
+    const lastT = sent.length ? Math.max.apply(null, sent.map(tAtOf)) : 0;
+    const bd = !rs.length ? '<span class="bd d">مفيش سجلات</span>' : (sent.length ? bdSent : '<span class="bd n">لم يُرحّل</span>');
+    return `<div class="card">
+      <div class="row1"><div class="nm">${esc(u.name)} ${bd}</div><div class="code">${esc(u.code)}</div></div>
+      <div class="whs">
+        <span class="wh">مُرحّل: <b>${sent.length}</b> سجل</span>
+        <span class="wh">مسودات: <b>${dr.length}</b></span>
+        <span class="wh">آخر ترحيل: <b>${lastT ? dmy(ymd(new Date(lastT))) + " · " + hhmm(lastT) : "—"}</b></span>
+      </div>
+      ${sent.length ? `<button class="btn ghost" data-act="unlock" data-c="${esc(u.code)}">فتح دفعة ${esc(u.name)} للتعديل (${sent.length})</button>` : ""}
+    </div>`;
+  }).join("");
+  return `<button class="back" data-act="home">→ رجوع</button>
+  <div class="hint">حالة الترحيل — ${pLabel(p)}${notSent ? ` · <b style="color:#ffb3b5">${notSent} أمين لم يُرحّل</b>` : ""}</div>
+  ${rows || '<div class="empty">مفيش أمناء مسجلين</div>'}
+  <div class="info">السجل بيفضل مسودة على جهاز الأمين لحد ما يضغط «ترحيل»، وبعدها بيتقفل عنده. «فتح الدفعة» بترجّع دفعة الأمين مسودات تاني لو محتاج تصحيح.</div>
+  <div class="credit">UAC</div><div class="ver">نسخة <span class="ltr">${BUILD}</span></div>`;
 }
 
 /* ============ إدارة الأمناء (أدمن) ============ */
@@ -709,6 +794,10 @@ function settings(){
   <div class="srow"><b>الأمين المسجّل</b><span class="v2">${esc((S.sess || {}).name || "—")} · <span class="ltr">${esc((S.sess || {}).code || "")}</span></span></div>
   <div class="srow"><b>الصلاحية</b><span class="v2">${roleName((S.sess || {}).role)}</span></div>
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="users">إدارة الأمناء</button>` : ""}
+  ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="transfers">حالة الترحيل</button>` : ""}
+  <div class="srow"><b>التجميع المركزي</b><span class="v2">${Sync.on() ? "مفعّل" : "متوقف"}</span></div>
+  ${Sync.on() ? `<button class="btn ghost" data-act="syncnow">مزامنة الآن (رفع)</button><button class="btn ghost" data-act="pullnow">استرجاع مسوداتي من السيرفر</button>` : ""}
+  ${S.syncMsg ? `<div class="info">${esc(S.syncMsg)}</div>` : ""}
 
   <div class="srow"><b>الجهاز</b><span class="v2">${DEV}</span></div>
   <div class="hint">معادلة الراتب (قابلة للتعديل لحد ما خالد يأكدها)</div>
@@ -721,6 +810,9 @@ function settings(){
     <div class="field"><label>اسم الأمين</label><input id="amin" type="text" value="${esc((S.sess || {}).name || "")}" readonly></div>
   </div>
   <div class="formula">المعادلة الحالية: <code>الراتب ÷ ${c.days} ÷ ساعات الدوام × ${c.mult} × الساعات</code><br><span class="dim">ساعات الدوام بتتحدد من جنسية الموظف (٨٫٥ للعراقي وغير المصري، ١٠ للمصري).</span></div>
+  ${!isAdmin() ? `<div class="hint">نسخة احتياطية من كل سجلاتك (مسودات + مُرحّل) على أي جهاز:</div>
+  <button class="btn ghost" data-act="bkpjson">نسخة احتياطية — JSON</button>
+  <button class="btn ghost" data-act="bkpcsv">نسخة احتياطية — CSV (إكسل)</button>` : ""}
   <button class="btn ghost" data-act="backup">تنزيل نسخة احتياطية (JSON)</button>
   <button class="btn ghost" data-act="logout">خروج (${esc((S.sess || {}).name || "")})</button>
   ${hasDemo() ? `<button class="btn ghost" data-act="cleardemo">امسح السجلات التجريبية</button>` : ""}
@@ -757,8 +849,8 @@ const qcsv = s => { s = String(s == null ? "" : s); return /[",\n\r]/.test(s) ? 
 function csvText(){
   const p = curPeriod();
   const rs = S.recs.filter(r => inPeriod(r.date, p)).sort((a,b) => a.date < b.date ? -1 : (a.date > b.date ? 1 : 0));
-  const lines = [["الكود","الاسم","المسمى الوظيفي","الجنسية","التاريخ","اليوم","الوردية","دخول","خروج","الساعات","الإضافي","ملاحظة","سجّله","كود الأمين","الجهاز","وقت التسجيل"].join(",")];
-  rs.forEach(r => lines.push([r.code, qcsv(r.name), qcsv(r.job), r.nat, dmy(r.date), dayName(r.date), shiftName(r.shift), r.in, r.out, num(r.hours), num(r.ot), qcsv(r.note || ""), qcsv(r.byName || ""), r.by || "", r.dev || "", r.ts ? new Date(r.ts).toLocaleString("en-GB") : ""].join(",")));
+  const lines = [["الكود","الاسم","المسمى الوظيفي","الجنسية","التاريخ","اليوم","الوردية","دخول","خروج","الساعات","الإضافي","ملاحظة","الحالة","وقت الترحيل","سجّله","كود الأمين","الجهاز","وقت التسجيل"].join(",")];
+  rs.forEach(r => lines.push([r.code, qcsv(r.name), qcsv(r.job), r.nat, dmy(r.date), dayName(r.date), shiftName(r.shift), r.in, r.out, num(r.hours), num(r.ot), qcsv(r.note || ""), (stOf(r) === "sent" ? "مُرحّل" : "مسودة"), (tAtOf(r) ? new Date(tAtOf(r)).toLocaleString("en-GB") : ""), qcsv(r.byName || ""), r.by || "", r.dev || "", r.ts ? new Date(r.ts).toLocaleString("en-GB") : ""].join(",")));
   return "\ufeff" + lines.join("\r\n");
 }
 function download(name, text, type){
@@ -794,7 +886,7 @@ function render(){
   const mt = document.getElementById("modeTxt");
   if (mt) mt.textContent = S.sess ? S.sess.name : "غير مسجّل";
   if (!S.sess) { document.getElementById("app").innerHTML = login(); window.scrollTo(0, 0); return; }
-  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, users:usersView };
+  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, users:usersView, transfers };
   document.getElementById("app").innerHTML = (map[S.view] || home)();
   window.scrollTo(0, 0);
 }
@@ -812,13 +904,13 @@ function markChips(){ document.querySelectorAll(".chip[data-k]").forEach(c => c.
 /* ============ المزامنة ============ */
 async function pushAll(){
   if (!Sync.on()) { S.syncMsg = "المزامنة متوقفة — حط رابط Apps Script الأول"; render(); return; }
-  const pend = S.recs.filter(r => !r.demo && !r.sent);
+  const pend = S.recs.filter(r => !r.demo && !r.mig && !r.pushed);
   if (!pend.length) { S.syncMsg = "مفيش سجلات جديدة للإرسال"; render(); return; }
   S.syncMsg = "جاري الإرسال…"; render();
   let ok = 0;
-  for (const r of pend) { const res = await Sync.push(r); if (res.ok) { r.sent = true; await Store.add(r); ok++; } }
+  for (const r of pend) { const res = await Sync.push(r); if (res.ok) { r.sent = true; r.pushed = true; await Store.add(r); ok++; } }
   await load();
-  S.syncMsg = "اتبعت " + ok + " من " + pend.length + " سجل للشيت";
+  S.syncMsg = "اتزامن " + ok + " من " + pend.length + " سجل (مسودات ومُرحّل)";
   render(); toast("تمت المزامنة");
 }
 async function pullSync(){
@@ -829,11 +921,19 @@ async function pullSync(){
   let added = 0, confirmed = 0;
   for (const row of r.rows) {
     if (!row || !row.id) continue;
+    const st = (row.status === "sent" || row.sent === "1" || row.sent === true) ? "sent" : "draft";
     const ex = S.recs.find(x => x.id === row.id);
-    if (ex) { if (!ex.sent) { ex.sent = true; await Store.add(ex); confirmed++; } continue; }
+    if (ex) {
+      if (st === "sent" && stOf(ex) !== "sent") { ex.status = "sent"; ex.sent = true; ex.tAt = +row.tAt || Date.now(); ex.tBy = row.tBy || "السيرفر"; confirmed++; }
+      if (!ex.pushed) { ex.pushed = true; }
+      await Store.add(ex);
+      continue;
+    }
     await Store.add({ id:row.id, code:+row.code, name:row.name, job:row.job, nat:row.nat, date:row.date,
       shift:row.shift || "x", in:row.in, out:row.out, hours:+row.hours, ot:+row.ot, note:row.note || "",
-      ts:+row.ts || Date.now(), sent:true, amin:row.amin || "" });
+      ts:+row.ts || Date.now(), status:st, sent:(st === "sent"), pushed:true,
+      tAt: st === "sent" ? (+row.tAt || +row.ts || Date.now()) : 0,
+      tBy: st === "sent" ? (row.tBy || "السيرفر") : "", amin:row.amin || "" });
     added++;
   }
   await load();
@@ -841,20 +941,60 @@ async function pullSync(){
   render();
 }
 
+/* ============ الترحيل للمدير ============ */
+async function transferBatch(){
+  const p = curPeriod();
+  const list = draftsOf(S.recs.filter(r => inPeriod(r.date, p) && mine(r)));
+  if (!list.length) { toast("مفيش مسودات للترحيل"); return; }
+  if (!confirm("ترحيل " + list.length + " سجل إلى المدير؟\nبعد الترحيل مش هتقدر تعدّلهم أو تحذفهم.")) return;
+  const now = Date.now(), by = (S.sess || {}).name || "", byCode = (S.sess || {}).code || "";
+  let pushed = 0;
+  for (const r of list) {
+    r.status = "sent"; r.tAt = now; r.tBy = by; r.tByCode = byCode; r.sent = true;
+    if (Sync.on()) { try { const res = await Sync.push(r); if (res.ok) { r.pushed = true; pushed++; } } catch(e){} }
+    await Store.add(r);
+  }
+  if (Sync.on()) { try { await Sync.status({ token:(S.sess || {}).token || "", code:byCode, status:"sent", tAt:now, ids:list.map(r => r.id).join(",") }); } catch(e){} }
+  await load();
+  S.syncMsg = "اترحّل " + list.length + " سجل" + (Sync.on() ? " · وصل للشيت " + pushed : " · بيتسجل في الشيت لما التجميع يتفعّل");
+  render();
+  toast("اترحّل " + list.length + " سجل للمدير ✓");
+}
+async function unlockBatch(code, oneId){
+  const p = curPeriod();
+  const list = S.recs.filter(r => (oneId ? r.id === oneId : (String(r.by) === String(code) && inPeriod(r.date, p))) && !r.mig && stOf(r) === "sent");
+  if (!list.length) { toast("مفيش دفعة مفتوحة"); return; }
+  if (!confirm("فتح " + list.length + " سجل للتعديل عند الأمين؟")) return;
+  const now = Date.now(), by = (S.sess || {}).name || "";
+  for (const r of list) {
+    r.status = "draft"; r.sent = false; r.pushed = false; r.tAt = 0; r.tBy = "";
+    r.unlockedAt = now; r.unlockedBy = by;
+    await Store.add(r);
+  }
+  if (Sync.on()) { try { await Sync.status({ token:(S.sess || {}).token || "", code:code || "", status:"draft", ids:list.map(r => r.id).join(",") }); } catch(e){} }
+  await load(); render(); toast("اتفتحت " + list.length + " سجل للتعديل");
+}
+
 /* ============ الحفظ ============ */
 async function saveRec(){
   const e = S.emp; if (!e) return;
   const h = hoursBetween(S.tin, S.tout), ot = calcOT(S.date, e.t, h);
   if (!(ot > 0)) return;
+  const old = S.editId ? S.recs.find(r => r.id === S.editId) : null;
   const rec = { code:e.c, name:e.n, job:e.j, nat:e.t, date:S.date, shift:S.shift, in:S.tin, out:S.tout,
-    hours:h, ot:ot, note:S.note.trim(), ts:Date.now(),
-    by:(S.sess || {}).code || "", byName:(S.sess || {}).name || "", dev:DEV, sent:false };
+    hours:h, ot:ot, note:S.note.trim(), ts:(old && old.ts) || Date.now(), updAt:Date.now(),
+    by:(old && old.by) || (S.sess || {}).code || "", byName:(old && old.byName) || (S.sess || {}).name || "",
+    dev:(old && old.dev) || DEV, sent:false, status:"draft", pushed:false };
+  if (old) rec.id = old.id;
   await Store.add(rec);
-  if (Sync.on()) { try { const r = await Sync.push(rec); if (r.ok) { rec.sent = true; await Store.add(rec); } } catch(err){} }
+  /* نسخة احتياطية فورية على السيرفر — بتروح بحالة «مسودة» ومش بتظهر في تقرير المدير */
+  if (Sync.on()) { try { const res = await Sync.push(rec); if (res.ok) { rec.pushed = true; await Store.add(rec); } } catch(e){} }
   await load();
-  toast("اتحفظ: " + e.n + " — " + num(ot) + " ساعة إضافي ✓");
-  S.emp = null; S.note = ""; S.q = ""; S.view = "search";
-  render(); focusQ();
+  const wasEdit = !!old;
+  toast((wasEdit ? "اتعدّل: " : "اتحفظ كمسودة: ") + e.n + " — " + num(ot) + " ساعة إضافي ✓");
+  S.editId = null; S.emp = null; S.note = ""; S.q = ""; S.view = wasEdit ? "records" : "search";
+  render();
+  if (S.view === "search") focusQ();
 }
 
 /* ============ الأحداث ============ */
@@ -885,14 +1025,45 @@ document.addEventListener("click", async ev => {
   else if (act === "pgo") { S.pOff += +el.dataset.d; render(); }
   else if (act === "emp") { S.repEmp = +el.dataset.c; S.view = "emp"; render(); }
   else if (act === "del") {
-    if (confirm("تحذف التسجيل ده؟ (لو اتبعت للشيت هيفضل فيه)")) { await Store.remove(el.dataset.id); await load(); render(); toast("اتحذف من الجهاز"); }
+    const rr = S.recs.find(x => x.id === el.dataset.id);
+    if (rr && isLocked(rr) && !isAdmin()) { toast("السجل مُرحّل — مش بيتحذف"); return; }
+    if (confirm("تحذف التسجيل ده؟")) { await Store.remove(el.dataset.id); await load(); render(); toast("اتحذف من الجهاز"); }
   }
   else if (act === "wa") { copyText(waReport(), "اتنسخت رسالة التقرير ✓"); }
   else if (act === "waemp") { copyText(waEmp(S.repEmp), "اتنسخت رسالة الموظف ✓"); }
   else if (act === "wainq") { copyText(waInq(), "اتنسخت رسالة الموظف ✓"); }
   else if (act === "csv") { const p = curPeriod(); download("overtime-" + ymd(p.s) + "_" + ymd(p.e) + ".csv", csvText()); toast("جاري تنزيل الملف…"); }
+  else if (act === "transfer") { await transferBatch(); }
+  else if (act === "unlock") { await unlockBatch(el.dataset.c); }
+  else if (act === "unlock1") { await unlockBatch(null, el.dataset.id); }
+  else if (act === "noop") { toast("السجل مُرحّل — المدير بس يقدر يفتحه"); }
+  else if (act === "canceledit") { S.editId = null; S.emp = null; S.note = ""; S.view = "records"; render(); }
+  else if (act === "edit") {
+    const r = S.recs.find(x => x.id === el.dataset.id);
+    if (!r) return;
+    if (isLocked(r) && !isAdmin()) { toast("السجل ده مُرحّل — مش بيتعدّل"); return; }
+    S.editId = r.id;
+    S.emp = byCode[r.code] || { c:r.code, n:r.name, j:r.job || "", t:r.nat || "Iraqi" };
+    S.date = r.date; S.shift = r.shift || "x"; S.tin = r.in; S.tout = r.out; S.note = r.note || "";
+    S.view = "reg"; render();
+  }
   else if (act === "syncnow") { await pushAll(); }
   else if (act === "pullnow") { await pullSync(); }
+  else if (act === "bkpjson") {
+    const mineRs = S.recs.filter(r => mine(r) && !r.mig);
+    download("overtime-backup-" + ymd(new Date()) + ".json",
+      JSON.stringify({ code:(S.sess || {}).code || "", name:(S.sess || {}).name || "", at:new Date().toISOString(), records:mineRs }, null, 2),
+      "application/json");
+    toast("جاري تنزيل النسخة");
+  }
+  else if (act === "bkpcsv") {
+    const mineRs = S.recs.filter(r => mine(r) && !r.mig).sort((a,b) => a.date < b.date ? -1 : 1);
+    const head = ["الكود","الاسم","التاريخ","دخول","خروج","الساعات","الإضافي","الحالة","وقت الترحيل","ملاحظة"].join(",");
+    const body = mineRs.map(r => [r.code, qcsv(r.name), dmy(r.date), r.in, r.out, num(r.hours), num(r.ot),
+      (stOf(r) === "sent" ? "مُرحّل" : "مسودة"), (tAtOf(r) ? new Date(tAtOf(r)).toLocaleString("en-GB") : ""), qcsv(r.note || "")].join(","));
+    download("overtime-backup-" + ymd(new Date()) + ".csv", "\ufeff" + [head].concat(body).join("\r\n"), "text/csv;charset=utf-8");
+    toast("جاري تنزيل النسخة");
+  }
   else if (act === "backup") {
     const p = curPeriod();
     download("overtime-backup-" + ymd(new Date()) + ".json", JSON.stringify({ records:S.recs, cfg:S.cfg }, null, 2), "application/json");
@@ -907,8 +1078,7 @@ document.addEventListener("click", async ev => {
     const a = r.user;
     S.sess = { code:a.code, name:a.name, role:(a.role || "keeper"), token:a.token || "", at:Date.now() };
     Sess.set(S.sess);
-    S.loginErr = ""; S.view = (a.role === "admin") ? "home" : "search"; S.q = ""; render();
-    if (S.view === "search") focusQ("q");
+    S.loginErr = ""; S.view = "home"; S.q = ""; render();
     toast("أهلاً " + a.name);
   }
   else if (act === "logout") { Sess.clear(); S.sess = null; S.view = "home"; render(); }
@@ -980,7 +1150,7 @@ async function seedDemo(){
       const e = EMP[(k * 7 + j) % EMP.length], hb = hoursBetween(i, o);
       await Store.add({ code:e[0], name:e[1], job:e[2], nat:e[3], date:d, shift:sh, in:i, out:o, hours:hb,
         ot:calcOT(d, e[3], hb), note: sh === "m" ? "تشغيل المصنع ثلاث شفتات" : "", ts:Date.now() + k,
-        demo:true, sent:false, by:"1001", byName:"أمين مخزن تجريبي", dev:DEV });
+        demo:true, sent:false, status:"draft", by:"1001", byName:"أمين مخزن تجريبي", dev:DEV });
       k++;
     }
   }
@@ -997,7 +1167,6 @@ async function seedDemo(){
   if (u.get("iq")) { S.inqQ = u.get("iq"); S.view = "inq"; }
   if (u.get("e")) { const e = byCode[+u.get("e")]; if (e) { S.emp = e; S.view = "reg"; } }
   if (u.get("i")) { S.inqCode = +u.get("i"); S.salary = (Cfg.get().sal || {})[S.inqCode] || ""; S.view = "inqemp"; }
-  if (S.sess && S.sess.role !== "admin" && S.view === "home") S.view = "search";
   render();
   if (S.view === "search") focusQ("q");
   if (S.view === "inq") focusQ("iq");
