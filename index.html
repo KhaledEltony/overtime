@@ -127,7 +127,7 @@ main{padding:14px}
 <div class="toast" id="toast"></div>
 <script>
 /* ============ الإعدادات الثابتة (من شيت «الورديات والإعدادات») ============ */
-const BUILD = "1.7-2026-12-18";
+const BUILD = "1.8-2026-12-18";
 const CFG = {
   std: { Iraqi: 8.5, Egyptian: 10 },      // ساعات الدوام المعتاد لكل جنسية
   stdDef: 8.5,                            // أي جنسية تانية = 8.5
@@ -488,7 +488,7 @@ function login(){
   <div class="field"><label>الرقم السري (PIN)</label><input id="lpin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>
   ${S.loginErr ? `<div class="warn"><b>${esc(S.loginErr)}</b></div>` : ""}
   <button class="btn gold" data-act="dologin">دخول</button>
-  ${demo.length ? `<div class="info">نسخة تجريبية — ${demo.map(d => "كود <b class=\"ltr\">" + esc(d.code) + "</b> · PIN <b class=\"ltr\">" + esc(d.pin) + "</b>").join(" · ")}</div>` : ""}`;
+  `;
 }
 
 /* ============ الرئيسية ============ */
