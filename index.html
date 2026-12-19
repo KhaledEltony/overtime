@@ -130,6 +130,8 @@ main{padding:16px}
 .srow{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card);border-radius:12px;padding:14px;margin-bottom:8px;font-size:15px;box-shadow:var(--shadow)}
 .srow b{font-size:15px;font-weight:600}
 .srow .v2{direction:ltr;color:var(--label2);font-weight:400}
+.sbtn .chev{color:var(--label2);font-size:15px;margin-inline-start:2px}
+.sbtn .sv{direction:rtl;color:var(--label2);font-weight:400;font-size:15px;display:inline-flex;align-items:center;gap:2px}
 .formula{background:var(--fill2);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.7;color:var(--label);margin-bottom:12px}
 .formula b{color:var(--blue)}
 .formula code{direction:ltr;display:inline-block;background:color-mix(in srgb,var(--blue) 12%,transparent);border-radius:6px;padding:1px 6px;color:var(--blue);font-family:inherit}
@@ -178,7 +180,7 @@ nav.bottom button.on{color:var(--blue)}
 <div class="toast" id="toast"></div>
 <script>
 /* ============ الإعدادات الثابتة (من شيت «الورديات والإعدادات») ============ */
-const BUILD = "4.0-2026-12-18";
+const BUILD = "4.1-2026-12-19";
 const CFG = {
   std: { Iraqi: 8.5, Egyptian: 10 },      // ساعات الدوام المعتاد لكل جنسية
   stdDef: 8.5,                            // أي جنسية تانية = 8.5
@@ -463,6 +465,21 @@ const Store = (function(){
 const Sync = {
   url(){ return String(Cfg.get().syncUrl || "").trim(); },
   on(){ return /^https:\/\/script\.google\.com\//.test(this.url()); },
+  /* اختبار الاتصال برابط معيّن (حتى لو لسه متحفظش): action=health */
+  test(u){
+    u = String(u || this.url() || "").trim();
+    if (!/^https:\/\/script\.google\.com\//.test(u)) return Promise.resolve({ ok:false, err:"bad_url" });
+    return new Promise(res => {
+      const cb = "otcb" + Date.now().toString(36), sc = document.createElement("script");
+      let done = false;
+      const clean = () => { try { delete window[cb]; } catch(e){ window[cb] = null; } if (sc.parentNode) sc.remove(); };
+      window[cb] = d => { done = true; clean(); res(d || { ok:false, err:"empty" }); };
+      sc.onerror = () => { if (!done) { done = true; clean(); res({ ok:false, err:"network" }); } };
+      setTimeout(() => { if (!done) { done = true; clean(); res({ ok:false, err:"timeout" }); } }, 15000);
+      sc.src = u + (u.indexOf("?") >= 0 ? "&" : "?") + "action=health&callback=" + cb;
+      document.body.appendChild(sc);
+    });
+  },
   async push(rec){
     if (!this.on() || rec.demo) return { ok:false, off:true };
     try {
@@ -534,7 +551,7 @@ Theme.apply();
 
 /* ============ الحالة ============ */
 const S = { view:"home", q:"", emp:null, date:ymd(new Date()), shift:"m", tin:"08:00", tout:"16:30", note:"", pOff:0,
-            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncing:false, sess:Sess.get(), loginErr:"", usrForm:false, editId:null, inqFilter:"all", pinFor:null, rv:null, bkMsg:"", loading:true };
+            repEmp:null, inqCode:null, inqQ:"", salary:"", recs:[], cfg:Cfg.get(), syncMsg:"", syncDraft:null, syncing:false, sess:Sess.get(), loginErr:"", usrForm:false, editId:null, inqFilter:"all", pinFor:null, rv:null, bkMsg:"", loading:true };
 const SEP = "──────────";
 async function load(){
   const stored = await Store.list();
@@ -914,6 +931,23 @@ function usersView(){
   <div class="info">${Sync.on() ? "الحسابات متحفوظة على السيرفر، ومفيش أرقام سرية في أي ملف عام." : "دلوقتي الحسابات محفوظة على الجهاز ده (وضع تجربة). لما Apps Script يتربط، التحقق من الكود والرقم السري هيبقى على السيرفر والأرقام مش هتكون في الملف العام."}</div>`;
 }
 
+/* ============ التجميع المركزي (رابط Apps Script) ============ */
+function syncView(){
+  const saved = String((S.cfg || {}).syncUrl || "");
+  const u = (S.syncDraft != null) ? S.syncDraft : saved;
+  return `<button class="back" data-act="go" data-v="settings">→ رجوع</button>
+  <div class="hint">التجميع المركزي — رابط Apps Script</div>
+  <div class="info">لزق رابط الـWeb App هنا واضغط «حفظ». بعد كده التحقق من الكود والرقم السري بيبقى على السيرفر، وكل حفظ بيتبعت للشيت، والترحيل بيتكتب في تاب «التسجيل».</div>
+  <div class="field"><label>رابط التجميع (/exec)</label><input id="syncUrl" type="text" dir="ltr" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(u)}"></div>
+  <button class="btn gold" data-act="syncsave">حفظ</button>
+  <button class="btn ghost" data-act="synctest">اختبار الاتصال</button>
+  ${saved ? `<button class="btn ghost" data-act="syncoff">فصل التجميع</button>` : ""}
+  ${S.syncMsg ? `<div class="info">${esc(S.syncMsg)}</div>` : ""}
+  <div class="srow"><b>الحالة</b><span class="v2">${Sync.on() ? "مفعّل" : "متوقف"}</span></div>
+  <div class="srow"><b>الرابط المحفوظ</b><span class="v2" style="max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${saved ? esc(saved.replace(/^https:\/\/script\.google\.com\/macros\/s\//, "…/s/").slice(0, 28) + "…") : "مفيش"}</span></div>
+  <div class="hint">الرابط بيتحفظ على الجهاز ده بس. لو ظهر «مفيش اتصال»: اتأكد إن النشر Web app · Execute as: Me · Who has access: Anyone.</div>`;
+}
+
 /* ============ الإعدادات ============ */
 function settings(){
   const c = S.cfg;
@@ -923,7 +957,7 @@ function settings(){
   <div class="srow"><b>الصلاحية</b><span class="v2">${roleName((S.sess || {}).role)}</span></div>
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="users">إدارة الأمناء</button>` : ""}
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="transfers">حالة الترحيل</button>` : ""}
-  <div class="srow"><b>التجميع المركزي</b><span class="v2">${Sync.on() ? "مفعّل" : "متوقف"}</span></div>
+  <button class="sbtn" data-act="go" data-v="sync" style="margin-bottom:8px"><b>التجميع المركزي</b><span class="sv">${Sync.on() ? "مفعّل" : "متوقف"}<span class="chev">›</span></span></button>
   <div class="srow"><b>آخر نسخة احتياطية</b><span class="v2">${S.cfg.lastBk ? dmy(ymd(new Date(S.cfg.lastBk))) + " · " + hhmm(S.cfg.lastBk) : "لسه مفيش"}</span></div>
   ${Sync.on()
     ? `<button class="btn ghost" data-act="cloudbk">نسخ احتياطي للسحابة الآن</button>
@@ -1049,7 +1083,7 @@ function render(){
   const mt = document.getElementById("modeTxt");
   if (mt) mt.textContent = S.sess ? S.sess.name : "غير مسجّل";
   if (!S.sess) { document.getElementById("app").innerHTML = S.loading ? skeleton() : login(); navBar(); window.scrollTo(0, 0); return; }
-  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, users:usersView, transfers, restore:restoreView };
+  const map = { home, search, reg, report, emp:empView, records:recordsView, inq, inqemp:inqEmp, settings, sync:syncView, users:usersView, transfers, restore:restoreView };
   document.getElementById("app").innerHTML = S.loading ? skeleton() : ((map[S.view] || home)());
   navBar();
   window.scrollTo(0, 0);
@@ -1181,6 +1215,10 @@ async function saveRec(){
 }
 
 /* ============ الأحداث ============ */
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  if (t && t.id === "syncUrl") S.syncDraft = t.value;
+});
 document.addEventListener("click", async ev => {
   const el = ev.target.closest("[data-act]"); if (!el) return;
   const act = el.dataset.act;
@@ -1236,6 +1274,32 @@ document.addEventListener("click", async ev => {
   }
   else if (act === "theme") { Theme.toggle(); }
   else if (act === "theme-set") { Theme.set(el.dataset.t); }
+  else if (act === "syncsave") {
+    const v = String((document.getElementById("syncUrl") || {}).value || "").trim();
+    if (v && !/^https:\/\/script\.google\.com\//.test(v)) { S.syncMsg = "الرابط لازم يبدأ بـ https://script.google.com/"; render(); return; }
+    Cfg.set({ syncUrl:v }); S.cfg = Cfg.get(); S.syncDraft = v;
+    S.syncMsg = v ? "اتحفظ الرابط ✓" : "اتشال الرابط"; render();
+  }
+  else if (act === "synctest") {
+    const v = String((document.getElementById("syncUrl") || {}).value || "").trim();
+    if (!v) { S.syncMsg = "حط الرابط الأول"; render(); return; }
+    S.syncDraft = v;
+    S.syncMsg = "بيختبر الاتصال…"; render();
+    const r = await Sync.test(v);
+    if (r && r.ok) {
+      S.syncMsg = "الاتصال شغال ✓ · عدد السجلات في الشيت: " + (r.rows == null ? 0 : r.rows)
+        + ((r.missing && r.missing.length) ? " · أعمدة ناقصة: " + r.missing.join("، ") : "");
+    } else {
+      const e = String((r && (r.error || r.err)) || "unknown");
+      const ar = { bad_url:"الرابط مش صح — لازم يبدأ بـ https://script.google.com/", network:"مفيش اتصال بالسيرفر — اتأكد إن الـWeb App منشور و Anyone", timeout:"السيرفر ماردش في الوقت المسموح", empty:"السيرفر رجّع رد فاضي", unknown_action:"السيرفر مش عارف أمر health — اتأكد إنك نشرت آخر نسخة من الكود" };
+      S.syncMsg = ar[e] || ("فشل الاختبار: " + e);
+    }
+    render();
+  }
+  else if (act === "syncoff") {
+    if (!confirm("تفصل التجميع؟ السجلات اللي على الجهاز هتفضل زي ما هي.")) return;
+    Cfg.set({ syncUrl:"" }); S.cfg = Cfg.get(); S.syncDraft = ""; S.syncMsg = "اتفصل التجميع"; render();
+  }
   else if (act === "ifilter") { S.inqFilter = el.dataset.f; render(); }
   else if (act === "upin") { S.pinFor = el.dataset.c; S.usrForm = false; render(); }
   else if (act === "upincancel") { S.pinFor = null; render(); }
