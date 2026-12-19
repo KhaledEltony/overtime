@@ -938,6 +938,7 @@ function syncView(){
   return `<button class="back" data-act="go" data-v="settings">→ رجوع</button>
   <div class="hint">التجميع المركزي — رابط Apps Script</div>
   <div class="info">لزق رابط الـWeb App هنا واضغط «حفظ». بعد كده التحقق من الكود والرقم السري بيبقى على السيرفر، وكل حفظ بيتبعت للشيت، والترحيل بيتكتب في تاب «التسجيل».</div>
+  <div class="warn"><b>قبل الحفظ:</b> لازم يكون فيه أمين واحد على الأقل في تاب «الأمناء» في الشيت (كود + رقم سري + الصلاحية admin). لو التاب فاضي، الدخول هيقف بعد الحفظ.</div>
   <div class="field"><label>رابط التجميع (/exec)</label><input id="syncUrl" type="text" dir="ltr" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(u)}"></div>
   <button class="btn gold" data-act="syncsave">حفظ</button>
   <button class="btn ghost" data-act="synctest">اختبار الاتصال</button>
@@ -957,7 +958,7 @@ function settings(){
   <div class="srow"><b>الصلاحية</b><span class="v2">${roleName((S.sess || {}).role)}</span></div>
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="users">إدارة الأمناء</button>` : ""}
   ${isAdmin() ? `<button class="btn ghost" data-act="go" data-v="transfers">حالة الترحيل</button>` : ""}
-  <button class="sbtn" data-act="go" data-v="sync" style="margin-bottom:8px"><b>التجميع المركزي</b><span class="sv">${Sync.on() ? "مفعّل" : "متوقف"}<span class="chev">›</span></span></button>
+  <button class="sbtn" data-act="go" data-v="sync" style="margin-bottom:8px;justify-content:space-between"><b>التجميع المركزي</b><span class="sv"><span class="chev">‹</span>${Sync.on() ? "مفعّل" : "متوقف"}</span></button>
   <div class="srow"><b>آخر نسخة احتياطية</b><span class="v2">${S.cfg.lastBk ? dmy(ymd(new Date(S.cfg.lastBk))) + " · " + hhmm(S.cfg.lastBk) : "لسه مفيش"}</span></div>
   ${Sync.on()
     ? `<button class="btn ghost" data-act="cloudbk">نسخ احتياطي للسحابة الآن</button>
@@ -1409,12 +1410,12 @@ function onEdit(ev){
     refreshSal();
   }
   else if (id === "amin") { S.cfg = Cfg.set({ amin:v }); }
-  else if (id === "syncUrl") { S.cfg = Cfg.set({ syncUrl:v.trim() }); }
+  else if (id === "syncUrl") { S.syncDraft = v; }
   else if (id === "days" || id === "hpd" || id === "mult") { const p = {}; p[id] = Number(v) || (id === "days" ? 30 : (id === "hpd" ? 8.5 : 1.5)); S.cfg = Cfg.set(p); }
   else if (id === "cur") { S.cfg = Cfg.set({ cur:v }); }
 }
 document.addEventListener("input", onEdit);
-document.addEventListener("change", ev => { if (["dt","tin","tout","syncUrl","amin","cur","days","hpd","mult"].includes(ev.target.id)) onEdit(ev); });
+document.addEventListener("change", ev => { if (["dt","tin","tout","amin","cur","days","hpd","mult"].includes(ev.target.id)) onEdit(ev); });
 
 /* ============ بيانات تجريبية للعرض (?demo=1) ============ */
 async function seedDemo(){
